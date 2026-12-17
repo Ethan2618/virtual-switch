@@ -1,8 +1,10 @@
 #pragma once
 
 #include "frame.h"
-#include <unordered_map>
+#include <chrono>
+#include <functional>
 #include <iostream>
+#include <unordered_map>
 
 using Port = uint8_t;
 
@@ -17,10 +19,27 @@ std::ostream& operator<<(std::ostream& os, const ForwardingResult& result);
 
 class Switch
 {
-    std::unordered_map<MacAddress, Port, MACHash> fdb;
-    
+    public:
+    using Clock = std::chrono::steady_clock;
+    using ClockFunction = std::function<Clock::time_point()>;
+
+    private:
+    struct FdbEntry
+    {
+        Port port;
+        Clock::time_point last_seen;
+    };
+
+    std::unordered_map<MacAddress, FdbEntry, MACHash> fdb;
+    std::chrono::seconds aging_timeout;
+    ClockFunction now;
 
     public:
+    // A zero-second timeout expires entries at the start of every processFrame call.
+    Switch();
+    explicit Switch(ClockFunction now);
+    explicit Switch(std::chrono::seconds aging_timeout, ClockFunction now = [] { return Clock::now(); });
+
     ForwardingResult processFrame(const EthernetFrame& frame, Port incoming_port);
 
 

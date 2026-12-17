@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
+
 #include "switch.h"
 
 
@@ -151,4 +153,86 @@ TEST(SwitchTest, SamePortDrop)
     auto result = mySwitch.processFrame(frame1, Port(2));
 
     EXPECT_EQ(result.decision, ForwardingDecision::DROP);
+}
+
+TEST(SwitchTest, EntryExpiresAtConfiguredTimeout)
+{
+    using Clock = std::chrono::steady_clock;
+    auto current_time = Clock::time_point{};
+    Switch mySwitch(std::chrono::seconds(10), [&] { return current_time; });
+
+    const MacAddress source{{0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}};
+    const MacAddress destination{{0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}};
+    const EthernetFrame learn_destination{destination, source, {}};
+    const EthernetFrame send_to_destination{source, destination, {}};
+
+    mySwitch.processFrame(learn_destination, Port(1));
+    current_time += std::chrono::seconds(9);
+    EXPECT_EQ(mySwitch.processFrame(send_to_destination, Port(2)).decision,
+              ForwardingDecision::FORWARD);
+
+    current_time += std::chrono::seconds(1);
+    EXPECT_EQ(mySwitch.processFrame(send_to_destination, Port(2)).decision,
+              ForwardingDecision::FLOOD);
+}
+
+TEST(SwitchTest, LearningSourceRefreshesLastSeenTime)
+{
+    using Clock = std::chrono::steady_clock;
+    auto current_time = Clock::time_point{};
+    Switch mySwitch(std::chrono::seconds(10), [&] { return current_time; });
+
+    const MacAddress source{{0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}};
+    const MacAddress destination{{0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}};
+    const EthernetFrame learn_destination{destination, source, {}};
+    const EthernetFrame refresh_source{source, destination, {}};
+    const MacAddress other_source{{0x11, 0x11, 0x11, 0x11, 0x11, 0x11}};
+    const EthernetFrame send_to_source{other_source, source, {}};
+
+    mySwitch.processFrame(learn_destination, Port(1));
+    current_time += std::chrono::seconds(8);
+    mySwitch.processFrame(refresh_source, Port(2));
+    current_time += std::chrono::seconds(8);
+
+    const auto result = mySwitch.processFrame(send_to_source, Port(3));
+    EXPECT_EQ(result.decision,
+              ForwardingDecision::FORWARD);
+    EXPECT_EQ(result.port, Port(2));
+}
+
+TEST(SwitchTest, DefaultAgingTimeoutIs300Seconds)
+{
+    using Clock = std::chrono::steady_clock;
+    auto current_time = Clock::time_point{};
+    Switch mySwitch([&] { return current_time; });
+
+    const MacAddress source{{0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}};
+    const MacAddress destination{{0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}};
+    const EthernetFrame learn_destination{destination, source, {}};
+    const EthernetFrame send_to_destination{source, destination, {}};
+
+    mySwitch.processFrame(learn_destination, Port(1));
+    current_time += std::chrono::seconds(299);
+    EXPECT_EQ(mySwitch.processFrame(send_to_destination, Port(2)).decision,
+              ForwardingDecision::FORWARD);
+
+    current_time += std::chrono::seconds(1);
+    EXPECT_EQ(mySwitch.processFrame(send_to_destination, Port(2)).decision,
+              ForwardingDecision::FLOOD);
+}
+
+TEST(SwitchTest, ZeroSecondTimeoutExpiresEntriesOnNextFrame)
+{
+    using Clock = std::chrono::steady_clock;
+    auto current_time = Clock::time_point{};
+    Switch mySwitch(std::chrono::seconds(0), [&] { return current_time; });
+
+    const MacAddress source{{0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}};
+    const MacAddress destination{{0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}};
+    const EthernetFrame learn_destination{destination, source, {}};
+    const EthernetFrame send_to_destination{source, destination, {}};
+
+    mySwitch.processFrame(learn_destination, Port(1));
+    EXPECT_EQ(mySwitch.processFrame(send_to_destination, Port(2)).decision,
+              ForwardingDecision::FLOOD);
 }
